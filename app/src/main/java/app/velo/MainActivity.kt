@@ -34,7 +34,10 @@ import androidx.compose.ui.res.stringResource
 import app.velo.bg.VpnController
 import app.velo.core.SettingsStore
 import app.velo.core.VeloSettings
-import app.velo.ui.AppRoot
+import app.velo.ui.AppsScreen
+import app.velo.ui.BridgeScreen
+import app.velo.ui.HomeScreen
+import app.velo.ui.SettingsScreen
 import app.velo.ui.VeloTheme
 import kotlinx.coroutines.launch
 

@@ -156,13 +156,7 @@ class VeloPlatformInterface(private val service: VeloVpnService) : PlatformInter
                 InetSocketAddress(destinationAddress, destinationPort),
             ) ?: Process.INVALID_UID
         } else {
-            Libbox.findConnectionOwner(
-                ipProtocol,
-                sourceAddress ?: "",
-                sourcePort,
-                destinationAddress ?: "",
-                destinationPort,
-            )
+            error("findConnectionOwner требует API 29+")
         }
         return ConnectionOwner().also { it.userId = uid }
     }

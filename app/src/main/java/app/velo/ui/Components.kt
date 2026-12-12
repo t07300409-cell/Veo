@@ -50,26 +50,26 @@ fun VeloLogo(modifier: Modifier = Modifier.size(48.dp), tint: Color = MaterialTh
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val stroke = Stroke(width = w * 0.11f, cap = StrokeCap.Round)
-        val accent = Color(0xFF2DD4BF)
-        // V
-        drawLine(
-            brush = Brush.verticalGradient(listOf(tint, tint.copy(alpha = 0.85f))),
-            start = Offset(w * 0.34f, h * 0.18f),
-            end = Offset(w * 0.5f, h * 0.84f),
-            stroke = stroke,
-        )
-        drawLine(
-            brush = Brush.verticalGradient(listOf(tint.copy(alpha = 0.85f), accent)),
-            start = Offset(w * 0.5f, h * 0.84f),
-            end = Offset(w * 0.66f, h * 0.18f),
-            stroke = stroke,
-        )
-        // Скоростные линии
-        val dashStroke = Stroke(width = w * 0.07f, cap = StrokeCap.Round)
-        drawLine(accent, Offset(w * 0.10f, h * 0.38f), Offset(w * 0.22f, h * 0.38f), dashStroke)
-        drawLine(accent, Offset(w * 0.06f, h * 0.55f), Offset(w * 0.18f, h * 0.55f), dashStroke)
-        drawLine(accent, Offset(w * 0.10f, h * 0.72f), Offset(w * 0.20f, h * 0.72f), dashStroke)
+    val strokeW = w * 0.11f
+    val dashW = w * 0.07f
+    val accent = Color(0xFF2DD4BF)
+    // V
+    drawLine(
+        brush = Brush.verticalGradient(listOf(tint, tint.copy(alpha = 0.85f))),
+        start = Offset(w * 0.34f, h * 0.18f),
+        end = Offset(w * 0.5f, h * 0.84f),
+        strokeWidth = strokeW,
+    )
+    drawLine(
+        brush = Brush.verticalGradient(listOf(tint.copy(alpha = 0.85f), accent)),
+        start = Offset(w * 0.5f, h * 0.84f),
+        end = Offset(w * 0.66f, h * 0.18f),
+        strokeWidth = strokeW,
+    )
+    // Скоростные линии
+    drawLine(accent, Offset(w * 0.10f, h * 0.38f), Offset(w * 0.22f, h * 0.38f), strokeWidth = dashW)
+    drawLine(accent, Offset(w * 0.06f, h * 0.55f), Offset(w * 0.18f, h * 0.55f), strokeWidth = dashW)
+    drawLine(accent, Offset(w * 0.10f, h * 0.72f), Offset(w * 0.20f, h * 0.72f), strokeWidth = dashW)
     }
 }
 
