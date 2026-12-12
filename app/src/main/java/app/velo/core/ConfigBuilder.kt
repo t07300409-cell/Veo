@@ -102,7 +102,9 @@ object ConfigBuilder {
             .put("address", JSONArray().put("172.19.0.1/30").put("fdfe:dcba:9876::1/126"))
             .put("mtu", 9000)
             .put("auto_route", true)
-            .put("strict_route", true)
+            // strict_route на Android может ломать связность исключённых
+            // приложений и режима точки доступа — не принуждаем
+            // (официальный клиент тоже не включает)
             .put("stack", "mixed")
         return JSONArray().put(tun)
     }
@@ -162,10 +164,11 @@ object ConfigBuilder {
 
         if (settings.youtubeEnabled) {
             if (!safeMode) {
-                // QUIC к YouTube отбрасываем: Google откатится на TCP, где работает фрагментация
+                // QUIC к YouTube отбрасываем (sniffer помечает протокол как "quic"):
+                // Google откатится на TCP, где работает фрагментация
                 rulesArray.put(
                     JSONObject()
-                        .put("protocol", "udp")
+                        .put("protocol", "quic")
                         .put("port", 443)
                         .put("domain_suffix", JSONArray(rules.youtube))
                         .put("action", "reject")

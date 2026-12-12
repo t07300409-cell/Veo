@@ -134,9 +134,14 @@ class VeloVpnService : VpnService(), CommandServerHandler {
             try {
                 setupLibboxOnce()
                 DefaultNetworkMonitor.start(applicationContext)
-                // Новый CommandServer на каждый запуск: после close() старый объект
-                // libbox непригоден — его переиспользование ломало повторный старт.
-                commandServer?.runCatching { close() }
+                // Защита от «осиротевшего» экземпляра ядра: если предыдущий
+                // CommandServer остался с запущенной коробкой, аккуратно
+                // закрываем её (сначала closeService, затем close).
+                commandServer?.let { previous ->
+                    runCatching { previous.closeService() }
+                    runCatching { previous.close() }
+                    commandServer = null
+                }
                 val server = CommandServer(this@VeloVpnService, VeloPlatformInterface(this@VeloVpnService))
                 server.start()
                 commandServer = server
@@ -315,17 +320,12 @@ class VeloVpnService : VpnService(), CommandServerHandler {
     }
 
     private fun readTunCounters(): Pair<Long, Long> {
+        // /sys/class/net недоступен приложению на Android (SELinux) — используем
+        // системный TrafficStats (суммарные счётчики устройства, включая туннель).
         return try {
-            val netDir = File("/sys/class/net")
-            val tun = netDir.listFiles()?.firstOrNull { it.name.startsWith("tun") }
-                ?: return 0L to 0L
-            val rx = runCatching {
-                File(tun, "statistics/rx_bytes").readText().trim().toLong()
-            }.getOrDefault(0L)
-            val tx = runCatching {
-                File(tun, "statistics/tx_bytes").readText().trim().toLong()
-            }.getOrDefault(0L)
-            rx to tx
+            val rx = android.net.TrafficStats.getTotalRxBytes()
+            val tx = android.net.TrafficStats.getTotalTxBytes()
+            if (rx < 0 || tx < 0) 0L to 0L else rx to tx
         } catch (_: Exception) {
             0L to 0L
         }
