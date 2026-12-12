@@ -1,0 +1,52 @@
+package app.velo
+
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
+import androidx.core.app.NotificationManagerCompat
+import app.velo.core.RulesRepository
+import app.velo.work.RulesUpdateWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+class VeloApp : Application() {
+
+    val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannels()
+        applicationScope.launch {
+            // Первое наполнение баз маршрутизации (в фоне, не блокирует UI)
+            RulesRepository.refresh(this@VeloApp)
+        }
+        RulesUpdateWorker.schedule(this)
+    }
+
+    private fun createNotificationChannels() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = NotificationManagerCompat.from(this)
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_STATUS,
+                getString(R.string.notification_channel_status),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply { setShowBadge(false) },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_ALERTS,
+                getString(R.string.notification_channel_alerts),
+                NotificationManager.IMPORTANCE_HIGH,
+            ),
+        )
+    }
+
+    companion object {
+        const val CHANNEL_STATUS = "velo_status"
+        const val CHANNEL_ALERTS = "velo_alerts"
+    }
+}

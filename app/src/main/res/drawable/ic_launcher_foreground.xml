@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Логотип Velo: буква V со «скоростными» линиями -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M37,33 L54,80 L71,33"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="11"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M26,44 L35,44"
+        android:strokeColor="#4DD8C0"
+        android:strokeWidth="6"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M21,55 L31,55"
+        android:strokeColor="#4DD8C0"
+        android:strokeWidth="6"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M26,66 L34,66"
+        android:strokeColor="#4DD8C0"
+        android:strokeWidth="6"
+        android:strokeLineCap="round" />
+</vector>

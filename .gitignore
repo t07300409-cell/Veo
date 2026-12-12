@@ -1,0 +1,11 @@
+*.iml
+.gradle/
+.idea/
+.DS_Store
+build/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+# Собранное вручную ядро (не хранится в git, собирается workflow'ом или берётся с JitPack)
+app/libs/*.aar

@@ -1,0 +1,46 @@
+name: Сборка ядра libbox.aar (sing-box)
+
+# Резервный путь: собрать libbox.aar из официальных исходников sing-box
+# (если JitPack недоступен). Результат кладётся в app/libs/libbox.aar,
+# после чего обычная сборка (`build-apk.yml` или ./gradlew) подхватит его.
+#
+# Официальная инструкция SagerNet:
+#   https://sing-box.sagernet.org/clients/android/#build-from-source
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-libbox:
+    runs-on: ubuntu-latest
+    steps:
+      - name: JDK 17 (нужен gomobile)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+
+      - name: NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.0.13004108" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.0.13004108" >> "$GITHUB_ENV"
+
+      - name: Исходники sing-box v1.14.9
+        run: git clone --depth 1 --branch v1.14.9 https://github.com/SagerNet/sing-box.git
+
+      - name: Сборка libbox (gomobile, все ABI)
+        working-directory: sing-box
+        run: |
+          make lib_install
+          go run ./cmd/internal/build_libbox -target android
+
+      - name: Загрузка артефакта libbox.aar
+        uses: actions/upload-artifact@v4
+        with:
+          name: libbox-aar
+          path: sing-box/libbox.aar

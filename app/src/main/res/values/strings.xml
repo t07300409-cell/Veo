@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tile_label">Velo</string>
+    <string name="notification_channel_status">Работа Velo</string>
+    <string name="notification_channel_alerts">Оповещения Velo</string>
+    <string name="notification_status_title">Velo — защита включена</string>
+    <string name="notification_starting">Запуск…</string>
+    <string name="notif_stats_format">↓ %1$s · ↑ %2$s</string>
+    <string name="app_description">Локальный обход блокировок YouTube и доступ к нейросетям без VPN-сервера</string>
+</resources>
