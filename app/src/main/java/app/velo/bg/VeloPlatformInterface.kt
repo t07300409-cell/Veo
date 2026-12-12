@@ -148,7 +148,7 @@ class VeloPlatformInterface(private val service: VeloVpnService) : PlatformInter
         destinationAddress: String?,
         destinationPort: Int,
     ): ConnectionOwner {
-        val uid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val uid: Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val cm = service.getSystemService(ConnectivityManager::class.java)
             cm?.getConnectionOwnerUid(
                 ipProtocol,
@@ -156,7 +156,13 @@ class VeloPlatformInterface(private val service: VeloVpnService) : PlatformInter
                 InetSocketAddress(destinationAddress, destinationPort),
             ) ?: Process.INVALID_UID
         } else {
-            error("findConnectionOwner требует API 29+")
+            Libbox.findConnectionOwner(
+                ipProtocol,
+                sourceAddress ?: "",
+                sourcePort,
+                destinationAddress ?: "",
+                destinationPort,
+            ).userId
         }
         return ConnectionOwner().also { it.userId = uid }
     }

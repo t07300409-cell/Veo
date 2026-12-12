@@ -20,6 +20,9 @@ object VpnController {
     val status = MutableStateFlow(Status.Stopped)
     val error = MutableStateFlow<String?>(null)
 
+    /** true — ядро работает в безопасном резервном режиме (без DPI-обхода/ECH). */
+    val degradedMode = MutableStateFlow(false)
+
     /** Скорость, байт/с (рассчитывается сервисом по счётчикам TUN). */
     val downlinkSpeed = MutableStateFlow(0L)
     val uplinkSpeed = MutableStateFlow(0L)
@@ -55,15 +58,21 @@ object VpnController {
         error.value = null
         status.value = Status.Starting
 
-        withContext(Dispatchers.IO) {
-            val settings = SettingsStore.current(app)
-            // Автоматическое обновление баз маршрутизации раз в сутки (и перед стартом)
-            if (System.currentTimeMillis() - settings.rulesUpdatedAt > 24 * 3600 * 1000L) {
-                runCatching { RulesRepository.refresh(app) }
+        try {
+            withContext(Dispatchers.IO) {
+                val settings = SettingsStore.current(app)
+                // Автоматическое обновление баз маршрутизации раз в сутки (и перед стартом)
+                if (System.currentTimeMillis() - settings.rulesUpdatedAt > 24 * 3600 * 1000L) {
+                    runCatching { RulesRepository.refresh(app) }
+                }
+                val rules = RulesRepository.load(app)
+                val config = ConfigBuilder.build(app, SettingsStore.current(app), rules)
+                File(app.filesDir, "velo_config.json").writeText(config)
             }
-            val rules = RulesRepository.load(app)
-            val config = ConfigBuilder.build(app, SettingsStore.current(app), rules)
-            File(app.filesDir, "velo_config.json").writeText(config)
+        } catch (t: Throwable) {
+            error.value = t.message ?: t.javaClass.simpleName
+            status.value = Status.Stopped
+            return false
         }
 
         ContextCompat.startForegroundService(app, Intent(app, VeloVpnService::class.java))

@@ -54,7 +54,7 @@ object SettingsStore {
             youtubeEnabled = p[KEY_YOUTUBE] ?: true,
             aiEnabled = p[KEY_AI] ?: true,
             socialEnabled = p[KEY_SOCIAL] ?: true,
-            echEnabled = p[KEY_ECH] ?: true,
+            echEnabled = p[KEY_ECH] ?: false,
             excludedPackages = p[KEY_EXCLUDED] ?: AppCatalog.DEFAULT_EXCLUDED,
             dynamicColors = p[KEY_DYNAMIC] ?: true,
             autoUpdateRules = p[KEY_AUTO_UPDATE] ?: true,

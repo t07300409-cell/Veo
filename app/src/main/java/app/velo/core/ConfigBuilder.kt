@@ -10,10 +10,14 @@ import java.io.File
  *
  * Логика маршрутизации:
  *  - YouTube/видеосервисы -> outbound `direct` + локальная фрагментация TLS ClientHello
- *    (route-options tls_fragment) — DPI провайдера не видит SNI целиком;
+ *    (tls_fragment в route-действии — поддерживается sing-box 1.12+) — DPI провайдера
+ *    не видит SNI целиком;
  *  - нейросети и соцсети -> outbound `bridge` (VLESS over WebSocket на Cloudflare Worker);
  *  - всё остальное (банки, госуслуги, российские сайты) -> direct, а перечисленные
  *    в исключениях приложения вообще не попадают в TUN (Per-App Split Tunneling).
+ *
+ * safeMode =true исключает «экзотические» опции (фрагментацию, QUIC-reject, ECH):
+ * такой конфиг используется как резервный, если полный не прошёл проверку ядра.
  */
 object ConfigBuilder {
 
@@ -23,14 +27,19 @@ object ConfigBuilder {
     private const val DNS_REMOTE = "dns-remote"
     private const val DNS_LOCAL = "dns-local"
 
-    fun build(context: Context, settings: VeloSettings, rules: DomainRules): String {
+    fun build(
+        context: Context,
+        settings: VeloSettings,
+        rules: DomainRules,
+        safeMode: Boolean = false,
+    ): String {
         val cachePath = File(context.filesDir, "cache.db").absolutePath
 
         val config = JSONObject()
 
         config.put(
             "log",
-            JSONObject().put("level", "warn").put("timestamp", true),
+            JSONObject().put("level", if (safeMode) "info" else "warn").put("timestamp", true),
         )
 
         config.put(
@@ -46,8 +55,8 @@ object ConfigBuilder {
 
         config.put("dns", buildDns(rules))
         config.put("inbounds", buildInbounds())
-        config.put("outbounds", buildOutbounds(settings))
-        config.put("route", buildRoute(settings, rules))
+        config.put("outbounds", buildOutbounds(settings, safeMode))
+        config.put("route", buildRoute(settings, rules, safeMode))
 
         return config.toString(2)
     }
@@ -98,11 +107,11 @@ object ConfigBuilder {
         return JSONArray().put(tun)
     }
 
-    private fun buildOutbounds(settings: VeloSettings): JSONArray {
+    private fun buildOutbounds(settings: VeloSettings, safeMode: Boolean): JSONArray {
         val outbounds = JSONArray()
 
         // Облачный мост: VLESS over WebSocket на собственный Worker пользователя.
-        // uTLS имитирует Chrome, ECH шифрует SNI (можно отключить в настройках).
+        // uTLS имитирует Chrome; ECH (шифрование SNI) включается переключателем.
         if (settings.bridgeConfigured) {
             val tls = JSONObject()
                 .put("enabled", true)
@@ -112,7 +121,7 @@ object ConfigBuilder {
                     "utls",
                     JSONObject().put("enabled", true).put("fingerprint", "chrome"),
                 )
-            if (settings.echEnabled) {
+            if (settings.echEnabled && !safeMode) {
                 tls.put("ech", JSONObject().put("enabled", true))
             }
             val bridge = JSONObject()
@@ -138,7 +147,7 @@ object ConfigBuilder {
         return outbounds
     }
 
-    private fun buildRoute(settings: VeloSettings, rules: DomainRules): JSONObject {
+    private fun buildRoute(settings: VeloSettings, rules: DomainRules, safeMode: Boolean): JSONObject {
         val route = JSONObject()
         val rulesArray = JSONArray()
 
@@ -151,25 +160,28 @@ object ConfigBuilder {
             JSONObject().put("ip_is_private", true).put("outbound", OUT_DIRECT),
         )
 
-        // QUIC к YouTube отбрасываем: Google откатится на TCP, где работает фрагментация
         if (settings.youtubeEnabled) {
-            rulesArray.put(
-                JSONObject()
-                    .put("protocol", "udp")
-                    .put("port", 443)
-                    .put("domain_suffix", JSONArray(rules.youtube))
-                    .put("action", "reject")
-                    .put("method", "drop"),
-            )
+            if (!safeMode) {
+                // QUIC к YouTube отбрасываем: Google откатится на TCP, где работает фрагментация
+                rulesArray.put(
+                    JSONObject()
+                        .put("protocol", "udp")
+                        .put("port", 443)
+                        .put("domain_suffix", JSONArray(rules.youtube))
+                        .put("action", "reject")
+                        .put("method", "drop"),
+                )
+            }
             // YouTube: напрямую, но с фрагментацией TLS ClientHello (обход DPI)
-            rulesArray.put(
-                JSONObject()
-                    .put("domain_suffix", JSONArray(rules.youtube))
-                    .put("action", "route")
-                    .put("outbound", OUT_DIRECT)
-                    .put("tls_fragment", true)
-                    .put("tls_fragment_fallback_delay", "500ms"),
-            )
+            val youtubeRule = JSONObject()
+                .put("domain_suffix", JSONArray(rules.youtube))
+                .put("action", "route")
+                .put("outbound", OUT_DIRECT)
+            if (!safeMode) {
+                youtubeRule.put("tls_fragment", true)
+                youtubeRule.put("tls_fragment_fallback_delay", "500ms")
+            }
+            rulesArray.put(youtubeRule)
         }
 
         if (settings.bridgeConfigured && settings.aiEnabled) {
@@ -191,7 +203,6 @@ object ConfigBuilder {
         route.put("rules", rulesArray)
         route.put("final", OUT_DIRECT)
         route.put("auto_detect_interface", true)
-        route.put("find_process_mode", "off")
         route.put(
             "default_domain_resolver",
             JSONObject().put("server", DNS_REMOTE).put("strategy", "prefer_ipv4"),

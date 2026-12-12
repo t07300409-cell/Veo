@@ -21,6 +21,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -57,7 +60,7 @@ fun SettingsScreen(settings: VeloSettings) {
             Text("Обход блокировок", fontWeight = FontWeight.SemiBold)
             SettingSwitch(
                 title = "Encrypted Client Hello (ECH)",
-                subtitle = "Шифрование SNI для облачного моста. Отключите, если мост не соединяется на нестандартном окружении.",
+                subtitle = "Шифрование SNI для облачного моста. По умолчанию выключено: если DNS не отдаст ECH-конфиг, соединение не установится. Включайте, только если мост работает и хочется дополнительной скрытности.",
                 checked = settings.echEnabled,
             ) { newValue ->
                 scope.launch {
@@ -128,8 +131,32 @@ fun SettingsScreen(settings: VeloSettings) {
                 color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (error != null) {
+                val clipboard = LocalClipboardManager.current
+                TextButton(onClick = { clipboard.setText(AnnotatedString(error ?: "")) }) {
+                    Text("Скопировать")
+                }
                 TextButton(onClick = { VpnController.error.value = null }) {
                     Text("Очистить")
+                }
+            }
+            // Журнал последней ошибки ядра
+            val lastErrorText = remember {
+                runCatching {
+                    File(context.filesDir, "last_error.txt").takeIf { it.exists() }?.readText()
+                }.getOrNull()
+            }
+            if (lastErrorText != null) {
+                Spacer(Modifier.height(8.dp))
+                Text("Журнал последней ошибки ядра:", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    lastErrorText.takeLast(1200),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val clipboard2 = LocalClipboardManager.current
+                TextButton(onClick = { clipboard2.setText(AnnotatedString(lastErrorText)) }) {
+                    Text("Скопировать журнал")
                 }
             }
         }

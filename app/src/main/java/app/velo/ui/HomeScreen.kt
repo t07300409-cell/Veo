@@ -30,7 +30,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -48,6 +50,8 @@ fun HomeScreen(
     val context = LocalContext.current
     val status by VpnController.status.collectAsState()
     val error by VpnController.error.collectAsState()
+    val degraded by VpnController.degradedMode.collectAsState()
+    val clipboard = LocalClipboardManager.current
     val downlink by VpnController.downlinkSpeed.collectAsState()
     val uplink by VpnController.uplinkSpeed.collectAsState()
     val totalDown by VpnController.totalDown.collectAsState()
@@ -158,7 +162,7 @@ fun HomeScreen(
         // Индикаторы статуса с проверкой задержки
         StatusCard(
             title = "YouTube (локальный DPI-обход)",
-            subtitle = "Прямое соединение + фрагментация TLS",
+            subtitle = if (degraded) "Безопасный режим — без фрагментации" else "Прямое соединение + фрагментация TLS",
             ping = youtubePing,
             accent = MaterialTheme.colorScheme.primary,
         )
@@ -169,6 +173,23 @@ fun HomeScreen(
             ping = bridgePing,
             accent = MaterialTheme.colorScheme.tertiary,
         )
+
+        if (degraded) {
+            Spacer(Modifier.height(12.dp))
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(
+                    containerColor = Color(0xFFFFF7E0),
+                ),
+            ) {
+                Text(
+                    "Ядро запущено в безопасном резервном режиме: фрагментация TLS и ECH временно отключены, потому что полный конфиг не прошёл проверку. Причина — в «Настройки → Диагностика».",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(14.dp),
+                )
+            }
+        }
 
         if (!currentSettings.bridgeConfigured) {
             Spacer(Modifier.height(16.dp))
@@ -217,8 +238,16 @@ fun HomeScreen(
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(message, style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { VpnController.error.value = null }) {
-                        Text("Закрыть")
+                    Spacer(Modifier.height(4.dp))
+                    Row {
+                        TextButton(onClick = {
+                            clipboard.setText(AnnotatedString(message))
+                        }) {
+                            Text("Скопировать")
+                        }
+                        TextButton(onClick = { VpnController.error.value = null }) {
+                            Text("Закрыть")
+                        }
                     }
                 }
             }

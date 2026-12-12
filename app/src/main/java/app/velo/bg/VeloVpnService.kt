@@ -37,12 +37,23 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 
 /**
  * Локальный VPN-сервис Velo. Стандартный VpnService используется ТОЛЬКО для
  * перехвата трафика внутри телефона: пакеты обрабатываются ядром sing-box
  * (libbox) локально — YouTube идёт напрямую с фрагментацией TLS, нейросети —
  * через собственный облачный мост пользователя. Внешнего VPN-сервера нет.
+ *
+ * Устойчивость запуска:
+ *  - CommandServer создаётся заново при каждом запуске (после close() объект
+ *    libbox переиспользовать нельзя — это было причиной отказа повторного старта);
+ *  - Libbox.setup выполняется один раз на процесс (паттерн официального клиента);
+ *  - конфиг валидируется ядром (Libbox.checkConfig) ДО запуска; если полный
+ *    конфиг не прошёл проверку — стартует безопасный режим (без фрагментации
+ *    TLS / ECH / QUIC-reject), приложение показывает предупреждение;
+ *  - все ошибки пишутся в last_error.txt и показываются в приложении.
  */
 class VeloVpnService : VpnService(), CommandServerHandler {
 
@@ -51,15 +62,20 @@ class VeloVpnService : VpnService(), CommandServerHandler {
         const val ACTION_RELOAD = "app.velo.action.RELOAD"
         private const val NOTIFICATION_ID = 1
         private const val CONFIG_FILE = "velo_config.json"
+        private const val START_WATCHDOG_MS = 30_000L
+
+        @Volatile
+        private var libboxSetupCompleted = false
     }
 
     var fileDescriptor: ParcelFileDescriptor? = null
 
-    private lateinit var commandServer: CommandServer
+    private var commandServer: CommandServer? = null
     private var boxRunning = false
     private var receiverRegistered = false
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var monitorJob: Job? = null
+    private var watchdogJob: Job? = null
 
     private val closeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -94,6 +110,7 @@ class VeloVpnService : VpnService(), CommandServerHandler {
     private fun startCore() {
         if (boxRunning) return
         VpnController.status.value = VpnController.Status.Starting
+        VpnController.error.value = null
 
         if (!receiverRegistered) {
             ContextCompat.registerReceiver(
@@ -115,41 +132,87 @@ class VeloVpnService : VpnService(), CommandServerHandler {
 
         serviceScope.launch {
             try {
-                setupLibbox()
+                setupLibboxOnce()
                 DefaultNetworkMonitor.start(applicationContext)
-                commandServer = CommandServer(this@VeloVpnService, VeloPlatformInterface(this@VeloVpnService))
-                commandServer.start()
+                // Новый CommandServer на каждый запуск: после close() старый объект
+                // libbox непригоден — его переиспользование ломало повторный старт.
+                commandServer?.runCatching { close() }
+                val server = CommandServer(this@VeloVpnService, VeloPlatformInterface(this@VeloVpnService))
+                server.start()
+                commandServer = server
                 reload()
                 VpnController.status.value = VpnController.Status.Started
                 startMonitor()
-            } catch (e: Exception) {
-                fail(e.message ?: "Неизвестная ошибка запуска")
+            } catch (t: Throwable) {
+                fail(t)
+            }
+        }
+
+        // Если ядро не поднялось за отведённое время — останавливаемся с диагнозом
+        watchdogJob?.cancel()
+        watchdogJob = serviceScope.launch {
+            delay(START_WATCHDOG_MS)
+            if (VpnController.status.value == VpnController.Status.Starting) {
+                fail(IllegalStateException("Ядро не ответило за ${START_WATCHDOG_MS / 1000} с — подробности на экране «Настройки → Диагностика»"))
             }
         }
     }
 
-    /** Генерация конфига из текущих настроек и правил + запуск/перезагрузка ядра. */
+    /**
+     * Генерация конфига из текущих настроек и правил + запуск/перезагрузка ядра.
+     * Полный конфиг валидируется Libbox.checkConfig; при ошибке — безопасный
+     * резервный конфиг (без TLS-фрагментации, ECH и QUIC-reject).
+     */
     private suspend fun reload() {
-        try {
-            val settings = SettingsStore.current(applicationContext)
-            val rules = RulesRepository.load(applicationContext)
-            val config = ConfigBuilder.build(applicationContext, settings, rules)
-            File(applicationContext.filesDir, CONFIG_FILE).writeText(config)
+        val settings = SettingsStore.current(applicationContext)
+        val rules = RulesRepository.load(applicationContext)
 
-            val overrideOptions = OverrideOptions().apply {
-                autoRedirect = false
-                // Per-App Split Tunneling: исключённые приложения вообще не попадают в TUN
-                excludePackage = VeloPlatformInterface.StringArray(
-                    (settings.excludedPackages - packageName).toSortedSet().iterator(),
-                )
-            }
-            if (::commandServer.isInitialized) {
-                commandServer.startOrReloadService(config, overrideOptions)
-                boxRunning = true
-            }
-        } catch (e: Exception) {
-            fail(e.message ?: "Ошибка конфигурации")
+        var config: String? = null
+        var degraded = false
+        var lastError: Throwable? = null
+
+        try {
+            val full = ConfigBuilder.build(applicationContext, settings, rules, safeMode = false)
+            Libbox.checkConfig(full)
+            config = full
+        } catch (t: Throwable) {
+            lastError = t
         }
+
+        if (config == null) {
+            try {
+                val safe = ConfigBuilder.build(applicationContext, settings, rules, safeMode = true)
+                Libbox.checkConfig(safe)
+                config = safe
+                degraded = true
+            } catch (t: Throwable) {
+                lastError = lastError ?: t
+            }
+        }
+
+        if (config == null) {
+            throw IllegalStateException(
+                "Конфигурация не прошла проверку ядра: ${lastError?.message ?: "неизвестная ошибка"}",
+                lastError,
+            )
+        }
+
+        File(applicationContext.filesDir, CONFIG_FILE).writeText(config)
+
+        val overrideOptions = OverrideOptions().apply {
+            autoRedirect = false
+            // Per-App Split Tunneling: исключённые приложения вообще не попадают в TUN
+            excludePackage = VeloPlatformInterface.StringArray(
+                (settings.excludedPackages - packageName).toSortedSet().iterator(),
+            )
+        }
+
+        commandServer?.let { server ->
+            server.startOrReloadService(config, overrideOptions)
+            boxRunning = true
+            VpnController.degradedMode.value = degraded
+            watchdogJob?.cancel()
+        } ?: throw IllegalStateException("CommandServer не инициализирован")
     }
 
     private fun stopCore() {
@@ -159,14 +222,19 @@ class VeloVpnService : VpnService(), CommandServerHandler {
         }
         VpnController.status.value = VpnController.Status.Stopping
         monitorJob?.cancel()
+        watchdogJob?.cancel()
         serviceScope.launch {
             runCatching { fileDescriptor?.close() }
             fileDescriptor = null
-            runCatching { if (::commandServer.isInitialized) commandServer.closeService() }
-            runCatching { if (::commandServer.isInitialized) commandServer.close() }
+            commandServer?.let { server ->
+                runCatching { server.closeService() }
+                runCatching { server.close() }
+            }
+            commandServer = null
             boxRunning = false
             DefaultNetworkMonitor.stop(applicationContext)
             VpnController.resetTraffic()
+            VpnController.degradedMode.value = false
             withContext(Dispatchers.Main) {
                 VpnController.status.value = VpnController.Status.Stopped
                 ServiceCompat.stopForeground(this@VeloVpnService, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -175,17 +243,18 @@ class VeloVpnService : VpnService(), CommandServerHandler {
         }
     }
 
-    private suspend fun fail(message: String) {
-        VpnController.error.value = message
+    private suspend fun fail(t: Throwable) {
+        appendErrorLog(t)
+        VpnController.error.value = t.message ?: t.javaClass.simpleName
         runCatching { fileDescriptor?.close() }
         fileDescriptor = null
-        runCatching {
-            if (::commandServer.isInitialized) {
-                commandServer.closeService()
-                commandServer.close()
-            }
+        commandServer?.let { server ->
+            runCatching { server.closeService() }
+            runCatching { server.close() }
         }
+        commandServer = null
         boxRunning = false
+        watchdogJob?.cancel()
         withContext(Dispatchers.Main) {
             VpnController.status.value = VpnController.Status.Stopped
             ServiceCompat.stopForeground(this@VeloVpnService, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -193,7 +262,19 @@ class VeloVpnService : VpnService(), CommandServerHandler {
         }
     }
 
-    private fun setupLibbox() {
+    private fun appendErrorLog(t: Throwable) {
+        runCatching {
+            val sw = StringWriter()
+            t.printStackTrace(PrintWriter(sw))
+            File(filesDir, "last_error.txt").writeText(
+                java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+                    .format(java.util.Date()) + "\n" + sw.toString(),
+            )
+        }
+    }
+
+    private fun setupLibboxOnce() {
+        if (libboxSetupCompleted) return
         Libbox.setup(
             SetupOptions().apply {
                 basePath = filesDir.absolutePath
@@ -205,6 +286,7 @@ class VeloVpnService : VpnService(), CommandServerHandler {
                 appMarketingVersion = app.velo.BuildConfig.VERSION_NAME
             },
         )
+        libboxSetupCompleted = true
     }
 
     // ---------- Мониторинг скорости (счётчики TUN-интерфейса) ----------
@@ -330,6 +412,7 @@ class VeloVpnService : VpnService(), CommandServerHandler {
 
     override fun onDestroy() {
         monitorJob?.cancel()
+        watchdogJob?.cancel()
         if (receiverRegistered) {
             runCatching { unregisterReceiver(closeReceiver) }
             receiverRegistered = false
