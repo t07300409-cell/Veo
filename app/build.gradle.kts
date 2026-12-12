@@ -5,7 +5,8 @@ plugins {
 
 android {
     namespace = "app.velo"
-    compileSdk = 36
+    // material3 1.5.x (Compose BOM 2026.11) требует compileSdk >= 37
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "app.velo"

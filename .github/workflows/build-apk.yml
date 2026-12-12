@@ -38,7 +38,10 @@ jobs:
       - name: Компоненты Android SDK
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.0.0" > /dev/null || true
+          # platforms;android-37 нужен для material3 1.5.x; если пакета нет в
+          # индексе sdkmanager — AGP 9 скачает его сам (лицензии уже приняты)
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" > /dev/null 2>&1 || true
 
       - name: Подготовка keystore (секреты или автогенерация)
         env:
