@@ -49,6 +49,7 @@ jobs:
         run: |
           if [ -n "$VELO_KEYSTORE_BASE64" ]; then
             echo "$VELO_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/velo.keystore"
+            echo "HAS_KEYSTORE=true" >> "$GITHUB_ENV"
           else
             GENERATED_PASS=$(openssl rand -base64 24 | tr -d '\n')
             keytool -genkeypair -v \
@@ -59,6 +60,7 @@ jobs:
             echo "VELO_KEYSTORE_PASSWORD=$GENERATED_PASS" >> "$GITHUB_ENV"
             echo "VELO_KEY_ALIAS=velo" >> "$GITHUB_ENV"
             echo "VELO_KEY_PASSWORD=$GENERATED_PASS" >> "$GITHUB_ENV"
+            echo "HAS_KEYSTORE=false" >> "$GITHUB_ENV"
             cp "$RUNNER_TEMP/velo.keystore" velo-keystore.auto.keystore
           fi
           echo "VELO_KEYSTORE=$RUNNER_TEMP/velo.keystore" >> "$GITHUB_ENV"
@@ -87,7 +89,7 @@ jobs:
           make_fail_on_unmatched_files: true
 
       - name: Загрузка автосгенерированного keystore
-        if: ${{ secrets.VELO_KEYSTORE_BASE64 == '' }}
+        if: env.HAS_KEYSTORE == 'false'
         uses: actions/upload-artifact@v4
         with:
           name: velo-keystore
