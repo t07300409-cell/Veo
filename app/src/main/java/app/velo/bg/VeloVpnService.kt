@@ -23,6 +23,7 @@ import app.velo.core.RulesRepository
 import app.velo.core.SettingsStore
 import app.velo.core.SpeedFormat
 import app.velo.core.newKernelLogClient
+import io.nekohasekai.libbox.CommandClient
 import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.CommandServerHandler
 import io.nekohasekai.libbox.Libbox
