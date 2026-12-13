@@ -18,9 +18,11 @@ import app.velo.MainActivity
 import app.velo.R
 import app.velo.VeloApp
 import app.velo.core.ConfigBuilder
+import app.velo.core.KernelLog
 import app.velo.core.RulesRepository
 import app.velo.core.SettingsStore
 import app.velo.core.SpeedFormat
+import app.velo.core.newKernelLogClient
 import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.CommandServerHandler
 import io.nekohasekai.libbox.Libbox
@@ -71,6 +73,7 @@ class VeloVpnService : VpnService(), CommandServerHandler {
     var fileDescriptor: ParcelFileDescriptor? = null
 
     private var commandServer: CommandServer? = null
+    private var logClient: CommandClient? = null
     private var boxRunning = false
     private var receiverRegistered = false
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -145,9 +148,10 @@ class VeloVpnService : VpnService(), CommandServerHandler {
                 val server = CommandServer(this@VeloVpnService, VeloPlatformInterface(this@VeloVpnService))
                 server.start()
                 commandServer = server
+                attachKernelLog()
                 reload()
                 VpnController.status.value = VpnController.Status.Started
-                startMonitor()
+                startNotificationLoop()
             } catch (t: Throwable) {
                 fail(t)
             }
@@ -231,6 +235,9 @@ class VeloVpnService : VpnService(), CommandServerHandler {
         serviceScope.launch {
             runCatching { fileDescriptor?.close() }
             fileDescriptor = null
+            logClient?.runCatching { disconnect() }
+            logClient = null
+            KernelLog.flush()
             commandServer?.let { server ->
                 runCatching { server.closeService() }
                 runCatching { server.close() }
@@ -253,6 +260,9 @@ class VeloVpnService : VpnService(), CommandServerHandler {
         VpnController.error.value = t.message ?: t.javaClass.simpleName
         runCatching { fileDescriptor?.close() }
         fileDescriptor = null
+        logClient?.runCatching { disconnect() }
+        logClient = null
+        KernelLog.flush()
         commandServer?.let { server ->
             runCatching { server.closeService() }
             runCatching { server.close() }
@@ -294,40 +304,30 @@ class VeloVpnService : VpnService(), CommandServerHandler {
         libboxSetupCompleted = true
     }
 
-    // ---------- Мониторинг скорости (счётчики TUN-интерфейса) ----------
-
-    private fun startMonitor() {
-        monitorJob?.cancel()
-        monitorJob = serviceScope.launch {
-            var lastRx = -1L
-            var lastTx = -1L
-            while (isActive) {
-                delay(1000)
-                val (rx, tx) = readTunCounters()
-                if (lastRx >= 0) {
-                    val down = (rx - lastRx).coerceAtLeast(0)
-                    val up = (tx - lastTx).coerceAtLeast(0)
-                    VpnController.downlinkSpeed.value = down
-                    VpnController.uplinkSpeed.value = up
-                    VpnController.totalDown.value += down
-                    VpnController.totalUp.value += up
-                    updateNotification()
-                }
-                lastRx = rx
-                lastTx = tx
-            }
+    /** Подключение к ядру для захвата живого журнала и статусов трафика. */
+    private fun attachKernelLog() {
+        logClient?.runCatching { disconnect() }
+        logClient = null
+        KernelLog.reset(applicationContext)
+        runCatching {
+            val client = newKernelLogClient()
+            client.connect()
+            logClient = client
+        }.onFailure {
+            android.util.Log.w("Velo", "log client: ${it.message}")
         }
     }
 
-    private fun readTunCounters(): Pair<Long, Long> {
-        // /sys/class/net недоступен приложению на Android (SELinux) — используем
-        // системный TrafficStats (суммарные счётчики устройства, включая туннель).
-        return try {
-            val rx = android.net.TrafficStats.getTotalRxBytes()
-            val tx = android.net.TrafficStats.getTotalTxBytes()
-            if (rx < 0 || tx < 0) 0L to 0L else rx to tx
-        } catch (_: Exception) {
-            0L to 0L
+    /** Обновление уведомления раз в секунду (скорость приходит из ядра). */
+    private fun startNotificationLoop() {
+        monitorJob?.cancel()
+        monitorJob = serviceScope.launch {
+            while (isActive) {
+                delay(1000)
+                if (VpnController.status.value == VpnController.Status.Started) {
+                    updateNotification()
+                }
+            }
         }
     }
 

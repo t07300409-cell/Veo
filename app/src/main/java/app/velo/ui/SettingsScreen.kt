@@ -23,12 +23,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import app.velo.core.KernelLog
 import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import android.content.Intent
 import app.velo.bg.VpnController
 import app.velo.core.RulesRepository
 import app.velo.core.SettingsStore
@@ -139,24 +141,44 @@ fun SettingsScreen(settings: VeloSettings) {
                     Text("Очистить")
                 }
             }
-            // Журнал последней ошибки ядра
-            val lastErrorText = remember {
+            // Журнал ядра sing-box (живой) + краш-отчёт приложения
+            val kernelLog = remember { KernelLog.snapshot() }
+            val crashReport = remember {
                 runCatching {
-                    File(context.filesDir, "last_error.txt").takeIf { it.exists() }?.readText()
+                    File(context.filesDir, "crash_report.txt").takeIf { it.exists() }?.readText()
                 }.getOrNull()
             }
-            if (lastErrorText != null) {
-                Spacer(Modifier.height(8.dp))
-                Text("Журнал последней ошибки ядра:", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    lastErrorText.takeLast(1200),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            val fullLog = buildString {
+                append("=== Журнал ядра sing-box ===\n")
+                append(kernelLog.ifBlank { "(пуст — включите защиту и повторите) " })
+                crashReport?.let {
+                    append("\n\n=== Крах приложения ===\n")
+                    append(it.takeLast(1500))
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                kernelLog.takeLast(1200).ifBlank { "Журнал ядра пуст — включите защиту и вернитесь сюда." },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row {
                 val clipboard2 = LocalClipboardManager.current
-                TextButton(onClick = { clipboard2.setText(AnnotatedString(lastErrorText)) }) {
-                    Text("Скопировать журнал")
+                TextButton(onClick = { clipboard2.setText(AnnotatedString(fullLog)) }) {
+                    Text("Скопировать всё")
+                }
+                val shareIntent = remember {
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Velo diagnostics")
+                        putExtra(Intent.EXTRA_TEXT, fullLog)
+                    }
+                }
+                TextButton(onClick = {
+                    context.startActivity(Intent.createChooser(shareIntent, "Отправить логи"))
+                }) {
+                    Text("Поделиться")
                 }
             }
         }

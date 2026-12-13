@@ -19,11 +19,27 @@ class VeloApp : Application() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
+        installCrashLogger()
         applicationScope.launch {
             // Первое наполнение баз маршрутизации (в фоне, не блокирует UI)
             RulesRepository.refresh(this@VeloApp)
         }
         RulesUpdateWorker.schedule(this)
+    }
+
+    /** Любой крах приложения сохраняется в файл и виден в «Диагностике». */
+    private fun installCrashLogger() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val sw = java.io.StringWriter()
+                throwable.printStackTrace(java.io.PrintWriter(sw))
+                java.io.File(filesDir, "crash_report.txt").writeText(
+                    "поток: ${thread.name}\n" + sw.toString(),
+                )
+            }
+            previous?.uncaughtException(thread, throwable)
+        }
     }
 
     private fun createNotificationChannels() {

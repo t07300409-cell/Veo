@@ -53,7 +53,7 @@ object ConfigBuilder {
             ),
         )
 
-        config.put("dns", buildDns(rules))
+        config.put("dns", buildDns(settings, rules))
         config.put("inbounds", buildInbounds())
         config.put("outbounds", buildOutbounds(settings, safeMode))
         config.put("route", buildRoute(settings, rules, safeMode))
@@ -61,18 +61,21 @@ object ConfigBuilder {
         return config.toString(2)
     }
 
-    private fun buildDns(rules: DomainRules): JSONObject {
+    private fun buildDns(settings: VeloSettings, rules: DomainRules): JSONObject {
         val dns = JSONObject()
+        // DoH 1.1.1.1; если мост настроен — DNS идёт ЧЕРЕЗ МОСТ (detour):
+        // у многих операторов прямой DoH душится, из-за чего «ядро работает,
+        // а сайты не открываются»
+        val remote = JSONObject()
+            .put("type", "https")
+            .put("tag", DNS_REMOTE)
+            .put("server", "1.1.1.1")
+            .put("path", "/dns-query")
+        if (settings.bridgeConfigured) remote.put("detour", OUT_BRIDGE)
         dns.put(
             "servers",
             JSONArray()
-                .put(
-                    JSONObject()
-                        .put("type", "https")
-                        .put("tag", DNS_REMOTE)
-                        .put("server", "1.1.1.1")
-                        .put("path", "/dns-query"),
-                )
+                .put(remote)
                 .put(
                     JSONObject()
                         .put("type", "udp")

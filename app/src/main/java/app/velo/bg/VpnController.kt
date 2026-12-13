@@ -61,12 +61,10 @@ object VpnController {
         try {
             withContext(Dispatchers.IO) {
                 val settings = SettingsStore.current(app)
-                // Автоматическое обновление баз маршрутизации раз в сутки (и перед стартом)
-                if (System.currentTimeMillis() - settings.rulesUpdatedAt > 24 * 3600 * 1000L) {
-                    runCatching { RulesRepository.refresh(app) }
-                }
+                // Используем кэш правил/встроенные списки — старт мгновенный;
+                // сетевое обновление баз выполняется отдельно (фон/воркер)
                 val rules = RulesRepository.load(app)
-                val config = ConfigBuilder.build(app, SettingsStore.current(app), rules)
+                val config = ConfigBuilder.build(app, settings, rules)
                 File(app.filesDir, "velo_config.json").writeText(config)
             }
         } catch (t: Throwable) {
@@ -77,6 +75,14 @@ object VpnController {
 
         ContextCompat.startForegroundService(app, Intent(app, VeloVpnService::class.java))
         return true
+    }
+
+    /** Статусы и трафик приходят из ядра (CommandClient, раз в секунду). */
+    fun applyStatus(downlink: Long, uplink: Long, totalDown: Long, totalUp: Long) {
+        downlinkSpeed.value = downlink
+        uplinkSpeed.value = uplink
+        if (totalDown >= 0) this.totalDown.value = totalDown
+        if (totalUp >= 0) this.totalUp.value = totalUp
     }
 
     fun stop(context: Context) {
